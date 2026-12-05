@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>L-system フラクタル 木・ドラゴンカーブ</title>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>
+  body { background:#0f172a; }
+  #fractalCanvas { display:block; background:#0f172a; border-radius:0.75rem; }
+  input[type=range] { accent-color: #22d3ee; }
+</style>
+</head>
+<body class="min-h-screen text-white px-4 py-6">
+
+<div class="max-w-4xl mx-auto">
+  <h1 class="text-2xl font-bold text-cyan-400 mb-4">🌿 L-System Fractal Explorer</h1>
+
+  <div class="flex flex-wrap gap-4 mb-4">
+    <!-- Left: Controls -->
+    <div class="bg-gray-800 rounded-xl p-4 flex-shrink-0 w-full md:w-72">
+
+      <!-- Preset -->
+      <div class="mb-4">
+        <label class="text-xs text-gray-400 block mb-1" for="presetSel">プリセット</label>
+        <select id="presetSel" class="w-full bg-gray-700 text-white rounded px-3 py-2 text-sm border border-gray-600 focus:outline-none focus:border-cyan-400" onchange="loadPreset()" aria-label="プリセット選択">
+          <option value="tree">フラクタル木</option>
+          <option value="dragon">ドラゴンカーブ</option>
+          <option value="koch">コッホ雪片</option>
+          <option value="sierpinski">シェルピンスキー三角形</option>
+          <option value="plant">植物</option>
+        </select>
+      </div>
+
+      <!-- Params -->
+      <div class="space-y-3 mb-4">
+        <div>
+          <label class="text-xs text-gray-400 block mb-1">角度: <span id="angleVal">25</span>°</label>
+          <input id="angleSlider" type="range" min="1" max="90" value="25" class="w-full"
+            oninput="document.getElementById('angleVal').textContent=this.value; schedRender();" aria-label="角度">
+        </div>
+        <div>
+          <label class="text-xs text-gray-400 block mb-1">長さ: <span id="lenVal">8</span></label>
+          <input id="lenSlider" type="range" min="2" max="30" value="8" class="w-full"
+            oninput="document.getElementById('lenVal').textContent=this.value; schedRender();" aria-label="長さ">
+        </div>
+        <div>
+          <label class="text-xs text-gray-400 block mb-1">反復回数: <span id="iterVal">5</span></label>
+          <input id="iterSlider" type="range" min="1" max="10" value="5" class="w-full"
+            oninput="document.getElementById('iterVal').textContent=this.value; schedRender();" aria-label="反復回数">
+        </div>
+        <div>
+          <label class="text-xs text-gray-400 block mb-1" for="lineColor">色</label>
+          <input id="lineColor" type="color" value="#22d3ee" class="w-16 h-8 rounded cursor-pointer" oninput="schedRender()" aria-label="色">
+        </div>
+        <div>
+          <label class="text-xs text-gray-400 block mb-1">線幅: <span id="widthVal">1.5</span></label>
+          <input id="widthSlider" type="range" min="0.5" max="5" step="0.5" value="1.5" class="w-full"
+            oninput="document.getElementById('widthVal').textContent=this.value; schedRender();" aria-label="線幅">
+        </div>
+      </div>
+
+      <!-- Custom L-system -->
+      <div class="border-t border-gray-700 pt-3 mb-4">
+        <div class="text-xs text-cyan-400 font-bold mb-2">カスタム L-system</div>
+        <div class="space-y-2">
+          <div>
+            <label class="text-xs text-gray-400 block mb-1" for="axiomInput">公理 (Axiom)</label>
+            <input id="axiomInput" type="text" placeholder="F" value="F"
+              class="w-full bg-gray-700 border border-gray-600 rounded px-2 py-1 text-sm font-mono focus:outline-none focus:border-cyan-400" aria-label="公理">
+          </div>
+          <div>
+            <label class="text-xs text-gray-400 block mb-1" for="rulesInput">ルール（1行1ルール: F=FF など）</label>
+            <textarea id="rulesInput" rows="3" placeholder="F=F+F--F+F"
+              class="w-full bg-gray-700 border border-gray-600 rounded px-2 py-1 text-sm font-mono focus:outline-none focus:border-cyan-400 resize-none" aria-label="ルール"></textarea>
+          </div>
+          <button onclick="applyCustom()" class="w-full py-2 bg-cyan-700 rounded text-sm font-bold hover:bg-cyan-600 transition" aria-label="カスタム適用">適用</button>
+        </div>
+      </div>
+
+      <!-- Download -->
+      <div class="flex gap-2">
+        <button onclick="savePNG()" class="flex-1 py-2 bg-blue-600 rounded text-sm font-bold hover:bg-blue-500 transition" aria-label="PNG保存">💾 PNG</button>
+        <button onclick="saveSVG()" class="flex-1 py-2 bg-green-700 rounded text-sm font-bold hover:bg-green-600 transition" aria-label="SVG保存">📐 SVG</button>
+      </div>
+    </div>
+
+    <!-- Right: Canvas -->
+    <div class="flex-1 min-w-0">
+      <canvas id="fractalCanvas" aria-label="L-systemフラクタル描画キャンバス" tabindex="0"
+        style="width:100%;max-width:620px;height:480px;"></canvas>
+      <div id="statusMsg" class="text-xs text-gray-500 mt-1"></div>
+    </div>
+  </div>
+</div>
+
+<script>
+const canvas = document.getElementById('fractalCanvas');
+const ctx = canvas.getContext('2d');
+const CW = 620, CH = 480;
+canvas.width = CW; canvas.height = CH;
+
+// ===== Presets =====
+const PRESETS = {
+  tree: {
+    axiom: 'F',
+    rules: {'F': 'F[+F]F[-F][F]'},
+    angle: 25, len: 7, iter: 5,
+    startX: 0.5, startY: 0.95, startAngle: -90,
+    lenDecay: 0.65,
+  },
+  dragon: {
+    axiom: 'FX',
+    rules: {'X': 'X+YF+', 'Y': '-FX-Y'},
+    angle: 90, len: 8, iter: 10,
+    startX: 0.4, startY: 0.5, startAngle: 0,
+    lenDecay: 1.0,
+  },
+  koch: {
+    axiom: 'F--F--F',
+    rules: {'F': 'F+F--F+F'},
+    angle: 60, len: 6, iter: 4,
+    startX: 0.1, startY: 0.65, startAngle: 0,
+    lenDecay: 1.0,
+  },
+  sierpinski: {
+    axiom: 'F-G-G',
+    rules: {'F': 'F-G+F+G-F', 'G': 'GG'},
+    angle: 120, len: 7, iter: 5,
+    startX: 0.1, startY: 0.85, startAngle: 0,
+    lenDecay: 1.0,
+  },
+  plant: {
+    axiom: 'X',
+    rules: {'X': 'F+[[X]-X]-F[-FX]+X', 'F': 'FF'},
+    angle: 25, len: 6, iter: 5,
+    startX: 0.5, startY: 0.95, startAngle: -90,
+    lenDecay: 0.7,
+  },
+};
+
+let currentPreset = 'tree';
+let customAxiom = null;
+let customRules = null;
+
+function loadPreset() {
+  currentPreset = document.getElementById('presetSel').value;
+  customAxiom = null; customRules = null;
+  const p = PRESETS[currentPreset];
+  document.getElementById('angleSlider').value = p.angle;
+  document.getElementById('angleVal').textContent = p.angle;
+  document.getElementById('lenSlider').value = p.len;
+  document.getElementById('lenVal').textContent = p.len;
+  document.getElementById('iterSlider').value = p.iter;
+  document.getElementById('iterVal').textContent = p.iter;
+  renderFractal();
+}
+
+function applyCustom() {
+  const axiom = document.getElementById('axiomInput').value.trim();
+  const rulesText = document.getElementById('rulesInput').value.trim();
+  if (!axiom) { alert('公理を入力してください'); return; }
+  const rules = {};
+  rulesText.split('\n').forEach(line => {
+    const [k, v] = line.split('=');
+    if (k && v) rules[k.trim()] = v.trim();
+  });
+  customAxiom = axiom;
+  customRules = rules;
+  renderFractal();
+}
+
+// ===== L-system expansion =====
+function expand(axiom, rules, iters) {
+  let s = axiom;
+  for (let i = 0; i < iters; i++) {
+    let next = '';
+    for (const c of s) {
+      next += (rules[c] !== undefined) ? rules[c] : c;
+    }
+    s = next;
+    if (s.length > 500000) { document.getElementById('statusMsg').textContent = '文字列が長すぎるため打ち切りました'; break; }
+  }
+  return s;
+}
+
+// ===== Turtle =====
+function turtle(str, angle, len, startX, startY, startAngle, lenDecay, iters) {
+  const paths = [];
+  let x = startX * CW, y = startY * CH;
+  let dir = startAngle * Math.PI / 180;
+  const stack = [];
+  let currentLen = len;
+  let path = [[x, y]];
+
+  for (const c of str) {
+    if (c === 'F' || c === 'G') {
+      const nx = x + currentLen * Math.cos(dir);
+      const ny = y + currentLen * Math.sin(dir);
+      path.push([nx, ny]);
+      x = nx; y = ny;
+    } else if (c === '+') {
+      dir += angle * Math.PI / 180;
+    } else if (c === '-') {
+      dir -= angle * Math.PI / 180;
+    } else if (c === '[') {
+      stack.push({x, y, dir, len: currentLen});
+      currentLen *= lenDecay;
+      if (path.length > 1) paths.push(path);
+      path = [[x, y]];
+    } else if (c === ']') {
+      if (path.length > 1) paths.push(path);
+      const s = stack.pop();
+      x = s.x; y = s.y; dir = s.dir; currentLen = s.len;
+      path = [[x, y]];
+    }
+    // ignore other chars
+  }
+  if (path.length > 1) paths.push(path);
+  return paths;
+}
+
+// ===== Auto-fit =====
+function autoFit(paths) {
+  let minX=Infinity, maxX=-Infinity, minY=Infinity, maxY=-Infinity;
+  for (const path of paths) {
+    for (const [px, py] of path) {
+      if (px < minX) minX = px; if (px > maxX) maxX = px;
+      if (py < minY) minY = py; if (py > maxY) maxY = py;
+    }
+  }
+  const pw = maxX - minX, ph = maxY - minY;
+  if (pw === 0 && ph === 0) return {ox:0, oy:0, scale:1};
+  const scale = Math.min((CW - 40) / pw, (CH - 40) / ph) * 0.9;
+  const ox = (CW - pw * scale) / 2 - minX * scale;
+  const oy = (CH - ph * scale) / 2 - minY * scale;
+  return {ox, oy, scale};
+}
+
+let renderTimeout = null;
+function schedRender() {
+  clearTimeout(renderTimeout);
+  renderTimeout = setTimeout(renderFractal, 80);
+}
+
+// Store last paths for SVG export
+let lastPaths = [], lastFit = {ox:0, oy:0, scale:1};
+
+function renderFractal() {
+  document.getElementById('statusMsg').textContent = '';
+  const angle = parseFloat(document.getElementById('angleSlider').value);
+  const len = parseFloat(document.getElementById('lenSlider').value);
+  const iters = parseInt(document.getElementById('iterSlider').value);
+  const color = document.getElementById('lineColor').value;
+  const lineWidth = parseFloat(document.getElementById('widthSlider').value);
+
+  const p = PRESETS[currentPreset];
+  const axiom = customAxiom || p.axiom;
+  const rules = customRules || p.rules;
+
+  // Expand
+  const str = expand(axiom, rules, iters);
+  const paths = turtle(str, angle, len, p.startX, p.startY, p.startAngle, p.lenDecay, iters);
+
+  // Auto-fit
+  const fit = autoFit(paths);
+  lastPaths = paths; lastFit = fit;
+
+  // Draw
+  ctx.fillStyle = '#0f172a';
+  ctx.fillRect(0, 0, CW, CH);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = lineWidth;
+  ctx.lineCap = 'round';
+
+  for (const path of paths) {
+    ctx.beginPath();
+    for (let i = 0; i < path.length; i++) {
+      const [px, py] = path[i];
+      const sx = px * fit.scale + fit.ox;
+      const sy = py * fit.scale + fit.oy;
+      i === 0 ? ctx.moveTo(sx, sy) : ctx.lineTo(sx, sy);
+    }
+    ctx.stroke();
+  }
+
+  document.getElementById('statusMsg').textContent = `文字列長: ${str.length.toLocaleString()} / パス数: ${paths.length}`;
+}
+
+// ===== Export =====
+function savePNG() {
+  const link = document.createElement('a');
+  link.download = 'lsystem.png';
+  link.href = canvas.toDataURL('image/png');
+  link.click();
+}
+
+function saveSVG() {
+  const color = document.getElementById('lineColor').value;
+  const lineWidth = parseFloat(document.getElementById('widthSlider').value);
+  const fit = lastFit;
+  let pathEls = '';
+  for (const path of lastPaths) {
+    let d = '';
+    for (let i = 0; i < path.length; i++) {
+      const [px, py] = path[i];
+      const sx = (px * fit.scale + fit.ox).toFixed(2);
+      const sy = (py * fit.scale + fit.oy).toFixed(2);
+      d += (i === 0 ? 'M' : 'L') + sx + ' ' + sy + ' ';
+    }
+    pathEls += `<path d="${d}" fill="none" stroke="${color}" stroke-width="${lineWidth}" stroke-linecap="round"/>\n`;
+  }
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${CW}" height="${CH}" style="background:#0f172a">
+${pathEls}</svg>`;
+  const blob = new Blob([svg], {type:'image/svg+xml'});
+  const link = document.createElement('a');
+  link.download = 'lsystem.svg';
+  link.href = URL.createObjectURL(blob);
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
+// ===== Init =====
+loadPreset();
+</script>
+</body>
+</html>
